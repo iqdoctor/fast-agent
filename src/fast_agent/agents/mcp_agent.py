@@ -507,7 +507,12 @@ class McpAgent(ABC, ToolAgent):
         # Check external runtime first (e.g., ACP terminal)
         if self._external_runtime and hasattr(self._external_runtime, "tool"):
             if self._external_runtime.tool and name == self._external_runtime.tool.name:
-                return await self._external_runtime.execute(arguments)
+                return await self._call_acp_runtime_with_telemetry(
+                    tool_name=name,
+                    server_name="acp-terminal",
+                    arguments=arguments,
+                    execute_fn=lambda: self._external_runtime.execute(arguments),
+                )
 
         # Check filesystem runtime (e.g., ACP filesystem)
         if self._filesystem_runtime and hasattr(self._filesystem_runtime, "tools"):
@@ -515,9 +520,19 @@ class McpAgent(ABC, ToolAgent):
                 if tool.name == name:
                     # Route to the appropriate method based on tool name
                     if name == "read_text_file":
-                        return await self._filesystem_runtime.read_text_file(arguments)
+                        return await self._call_acp_runtime_with_telemetry(
+                            tool_name=name,
+                            server_name="acp-filesystem",
+                            arguments=arguments,
+                            execute_fn=lambda: self._filesystem_runtime.read_text_file(arguments),
+                        )
                     elif name == "write_text_file":
-                        return await self._filesystem_runtime.write_text_file(arguments)
+                        return await self._call_acp_runtime_with_telemetry(
+                            tool_name=name,
+                            server_name="acp-filesystem",
+                            arguments=arguments,
+                            execute_fn=lambda: self._filesystem_runtime.write_text_file(arguments),
+                        )
 
         # Fall back to shell runtime
         if self._shell_runtime.tool and name == self._shell_runtime.tool.name:
@@ -531,6 +546,72 @@ class McpAgent(ABC, ToolAgent):
             return await super().call_tool(name, arguments)
         else:
             return await self._aggregator.call_tool(name, arguments)
+
+    async def _call_acp_runtime_with_telemetry(
+        self,
+        tool_name: str,
+        server_name: str,
+        arguments: Dict[str, Any] | None,
+        execute_fn: Callable,
+    ) -> CallToolResult:
+        """
+        Execute an ACP runtime operation with telemetry notifications.
+
+        This ensures ACP operations (execute, read_text_file, write_text_file)
+        trigger the same telemetry events as regular MCP tools.
+
+        Args:
+            tool_name: Name of the tool being called
+            server_name: Virtual server name for telemetry (e.g., "acp-terminal")
+            arguments: Tool arguments
+            execute_fn: Async callable that executes the actual operation
+
+        Returns:
+            CallToolResult from the operation
+        """
+        # Notify tool handler that execution is starting
+        tool_handler = self._aggregator._tool_handler
+        try:
+            tool_call_id = await tool_handler.on_tool_start(tool_name, server_name, arguments)
+        except Exception as e:
+            self.logger.error(f"Error in tool start handler: {e}", exc_info=True)
+            # Generate fallback ID if handler fails
+            import uuid
+
+            tool_call_id = str(uuid.uuid4())
+
+        try:
+            # Execute the ACP operation
+            result = await execute_fn()
+
+            # Notify tool handler of completion
+            try:
+                # Pass the full content blocks to the handler
+                content = result.content if result.content else None
+
+                # If there's an error, extract error text
+                error_text = None
+                if result.isError and content:
+                    # Extract text from content for error message
+                    text_parts = [c.text for c in content if hasattr(c, "text") and c.text]
+                    error_text = "\n".join(text_parts) if text_parts else None
+                    content = None  # Don't send content when there's an error
+
+                await tool_handler.on_tool_complete(
+                    tool_call_id, not result.isError, content, error_text
+                )
+            except Exception as e:
+                self.logger.error(f"Error in tool complete handler: {e}", exc_info=True)
+
+            return result
+
+        except Exception as e:
+            # Notify tool handler of error
+            try:
+                await tool_handler.on_tool_complete(tool_call_id, False, None, str(e))
+            except Exception as handler_error:
+                self.logger.error(f"Error in tool complete handler: {handler_error}", exc_info=True)
+            raise
 
     async def _call_human_input_tool(
         self, arguments: Dict[str, Any] | None = None
