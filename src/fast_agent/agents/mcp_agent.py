@@ -7,6 +7,7 @@ and delegates operations to an attached FastAgentLLMProtocol instance.
 
 import asyncio
 import fnmatch
+import uuid
 from abc import ABC
 from typing import (
     TYPE_CHECKING,
@@ -507,7 +508,12 @@ class McpAgent(ABC, ToolAgent):
         # Check external runtime first (e.g., ACP terminal)
         if self._external_runtime and hasattr(self._external_runtime, "tool"):
             if self._external_runtime.tool and name == self._external_runtime.tool.name:
-                return await self._external_runtime.execute(arguments)
+                return await self._call_acp_tool(
+                    name,
+                    arguments,
+                    "acp_terminal",
+                    lambda: self._external_runtime.execute(arguments),
+                )
 
         # Check filesystem runtime (e.g., ACP filesystem)
         if self._filesystem_runtime and hasattr(self._filesystem_runtime, "tools"):
@@ -515,9 +521,19 @@ class McpAgent(ABC, ToolAgent):
                 if tool.name == name:
                     # Route to the appropriate method based on tool name
                     if name == "read_text_file":
-                        return await self._filesystem_runtime.read_text_file(arguments)
+                        return await self._call_acp_tool(
+                            name,
+                            arguments,
+                            "acp_filesystem",
+                            lambda: self._filesystem_runtime.read_text_file(arguments),
+                        )
                     elif name == "write_text_file":
-                        return await self._filesystem_runtime.write_text_file(arguments)
+                        return await self._call_acp_tool(
+                            name,
+                            arguments,
+                            "acp_filesystem",
+                            lambda: self._filesystem_runtime.write_text_file(arguments),
+                        )
 
         # Fall back to shell runtime
         if self._shell_runtime.tool and name == self._shell_runtime.tool.name:
@@ -531,6 +547,75 @@ class McpAgent(ABC, ToolAgent):
             return await super().call_tool(name, arguments)
         else:
             return await self._aggregator.call_tool(name, arguments)
+
+    async def _call_acp_tool(
+        self,
+        tool_name: str,
+        arguments: Dict[str, Any] | None,
+        server_name: str,
+        execution_fn: Callable,
+    ) -> CallToolResult:
+        """
+        Execute an ACP tool with telemetry integration.
+
+        This wraps ACP operations (execute, read_text_file, write_text_file) with
+        the same telemetry that MCP tools receive, ensuring ACP clients can track
+        tool execution progress and status.
+
+        Args:
+            tool_name: Name of the tool being called
+            arguments: Arguments to pass to the tool
+            server_name: Virtual server name for telemetry (e.g., "acp_terminal", "acp_filesystem")
+            execution_fn: Async callable that executes the actual ACP operation
+
+        Returns:
+            CallToolResult from the ACP operation
+        """
+        # Notify tool handler that execution is starting
+        tool_call_id: str
+        try:
+            tool_call_id = await self._aggregator._tool_handler.on_tool_start(
+                tool_name, server_name, arguments
+            )
+        except Exception as e:
+            self.logger.error(f"Error in tool start handler: {e}", exc_info=True)
+            # Generate fallback ID if handler fails
+            tool_call_id = str(uuid.uuid4())
+
+        try:
+            # Execute the ACP operation
+            result = await execution_fn()
+
+            # Notify tool handler of completion
+            try:
+                # Pass the full content blocks to the handler
+                content = result.content if result.content else None
+
+                # If there's an error, extract error text
+                error_text = None
+                if result.isError and content:
+                    # Extract text from content for error message
+                    text_parts = [c.text for c in content if hasattr(c, "text") and c.text]
+                    error_text = "\n".join(text_parts) if text_parts else None
+                    content = None  # Don't send content when there's an error
+
+                await self._aggregator._tool_handler.on_tool_complete(
+                    tool_call_id, not result.isError, content, error_text
+                )
+            except Exception as e:
+                self.logger.error(f"Error in tool complete handler: {e}", exc_info=True)
+
+            return result
+
+        except Exception as e:
+            # Notify tool handler of error
+            try:
+                await self._aggregator._tool_handler.on_tool_complete(
+                    tool_call_id, False, None, str(e)
+                )
+            except Exception as handler_error:
+                self.logger.error(f"Error in tool complete handler: {handler_error}", exc_info=True)
+            raise
 
     async def _call_human_input_tool(
         self, arguments: Dict[str, Any] | None = None
