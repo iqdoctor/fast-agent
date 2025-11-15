@@ -71,7 +71,9 @@ class SlashCommandHandler:
             "status": AvailableCommand(
                 name="status",
                 description="Show fast-agent diagnostics",
-                input=None,
+                input=AvailableCommandInput(
+                    root=CommandInputHint(hint="[system] - Use 'system' to show system prompt")
+                ),
             ),
             "tools": AvailableCommand(
                 name="tools",
@@ -151,7 +153,7 @@ class SlashCommandHandler:
 
         # Route to specific command handler
         if command_name == "status":
-            return await self._handle_status()
+            return await self._handle_status(arguments)
         if command_name == "tools":
             return await self._handle_tools()
         if command_name == "save":
@@ -161,8 +163,12 @@ class SlashCommandHandler:
 
         return f"Command /{command_name} is not yet implemented."
 
-    async def _handle_status(self) -> str:
+    async def _handle_status(self, arguments: str = "") -> str:
         """Handle the /status command."""
+        # Check if user requested system prompt
+        if arguments.strip().lower() == "system":
+            return await self._handle_status_system()
+
         # Get fast-agent version
         try:
             fa_version = get_version("fast-agent-mcp")
@@ -346,6 +352,44 @@ class SlashCommandHandler:
         status_lines.extend(self._get_error_handling_report(agent))
 
         return "\n".join(status_lines)
+
+    async def _handle_status_system(self) -> str:
+        """Handle the /status system command to show the system prompt."""
+        heading = "# system prompt"
+
+        agent = self.instance.agents.get(self.current_agent_name)
+        if not agent:
+            return "\n".join(
+                [
+                    heading,
+                    "",
+                    f"Agent '{self.current_agent_name}' not found for this session.",
+                ]
+            )
+
+        # Get the system prompt from the agent
+        system_prompt = getattr(agent, "instruction", None)
+        if not system_prompt:
+            return "\n".join(
+                [
+                    heading,
+                    "",
+                    "No system prompt available for this agent.",
+                ]
+            )
+
+        # Format the response with the system prompt
+        lines = [
+            heading,
+            "",
+            f"**Agent:** {self.current_agent_name}",
+            "",
+            "## Instruction",
+            "",
+            system_prompt,
+        ]
+
+        return "\n".join(lines)
 
     async def _handle_tools(self) -> str:
         """List available MCP tools for the current agent."""

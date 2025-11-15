@@ -34,6 +34,7 @@ class StubAgent:
     _llm: Any = None
     cleared: bool = False
     popped: bool = False
+    instruction: Optional[str] = None
 
     def clear(self) -> None:
         self.cleared = True
@@ -281,3 +282,55 @@ async def test_slash_command_not_detected_for_comments() -> None:
     # However, the integration test test_acp_resource_only_prompt_not_slash_command
     # verifies that resource content with "//" is NOT treated as a slash command
     # because the slash command check only applies to pure text content, not resources
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_slash_command_status_system() -> None:
+    """Test the /status system command to show system prompt."""
+    system_prompt = "You are a helpful AI assistant."
+    stub_agent = StubAgent(message_history=[], _llm=None, instruction=system_prompt)
+    instance = StubAgentInstance(agents={"test-agent": stub_agent})
+
+    handler = _handler(instance)
+
+    # Execute status system command
+    response = await handler.execute_command("status", "system")
+
+    # Should contain expected sections
+    assert "system prompt" in response.lower()
+    assert "test-agent" in response.lower()
+    assert system_prompt in response
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_slash_command_status_system_no_instruction() -> None:
+    """Test /status system when agent has no instruction."""
+    stub_agent = StubAgent(message_history=[], _llm=None, instruction=None)
+    instance = StubAgentInstance(agents={"test-agent": stub_agent})
+
+    handler = _handler(instance)
+
+    # Execute status system command
+    response = await handler.execute_command("status", "system")
+
+    # Should indicate no system prompt available
+    assert "system prompt" in response.lower()
+    assert "no system prompt available" in response.lower()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_slash_command_status_system_missing_agent() -> None:
+    """Test /status system when agent is not found."""
+    instance = StubAgentInstance(agents={})
+
+    handler = _handler(instance, agent_name="missing-agent")
+
+    # Execute status system command
+    response = await handler.execute_command("status", "system")
+
+    # Should indicate agent not found
+    assert "system prompt" in response.lower()
+    assert "not found" in response.lower()
