@@ -86,7 +86,7 @@ fast-agent serve [OPTIONS]
 - `--url TEXT`: Comma-separated list of HTTP/SSE URLs to connect to
 - `--auth TEXT`: Bearer token for authorization with URL-based servers
 - `--model TEXT`: Override the default model (e.g., haiku, sonnet, gpt-4)
-- `--skills-dir`, `--skills PATH`: Override the default skills directory
+- `--skills-dir`, `--skills PATH`: Path to workspace root (skills loaded from `<workspace>/.fast-agent/skills` or `.claude/skills`)
 - `--npx TEXT`: NPX package and args to run as an MCP server (quoted)
 - `--uvx TEXT`: UVX package and args to run as an MCP server (quoted)
 - `--stdio TEXT`: Command to run as STDIO MCP server (quoted)

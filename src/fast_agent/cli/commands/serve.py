@@ -55,7 +55,7 @@ def serve(
         None,
         "--skills-dir",
         "--skills",
-        help="Override the default skills directory",
+        help="Path to workspace root (skills loaded from <workspace>/.fast-agent/skills or .claude/skills)",
     ),
     npx: str | None = typer.Option(
         None, "--npx", help="NPX package and args to run as MCP server (quoted)"

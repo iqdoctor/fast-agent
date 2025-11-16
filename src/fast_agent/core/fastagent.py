@@ -201,7 +201,7 @@ class FastAgent:
             )
             parser.add_argument(
                 "--skills",
-                help="Path to skills directory to use instead of default .claude/skills",
+                help="Path to workspace root (skills will be loaded from <workspace>/.fast-agent/skills or .claude/skills)",
             )
 
             if ignore_unknown_args:
@@ -496,9 +496,10 @@ class FastAgent:
                 async with self.app.run():
                     registry = getattr(self.context, "skill_registry", None)
                     if self._skills_directory_override is not None:
+                        # Treat --skills as workspace root (not skills directory)
                         override_registry = SkillRegistry(
-                            base_dir=Path.cwd(),
-                            override_directory=self._skills_directory_override,
+                            base_dir=self._skills_directory_override,
+                            override_directory=None,
                         )
                         self.context.skill_registry = override_registry
                         registry = override_registry
@@ -557,8 +558,14 @@ class FastAgent:
                         cli_name = getattr(self.args, "name", None)
                         if cli_name:
                             client_info["title"] = cli_name
+                        # Use --skills workspace override if provided, otherwise CWD
+                        workspace_root = (
+                            str(self._skills_directory_override)
+                            if self._skills_directory_override
+                            else str(Path.cwd())
+                        )
                         enrich_with_environment_context(
-                            context_variables, str(Path.cwd()), client_info
+                            context_variables, workspace_root, client_info
                         )
                         if context_variables:
                             global_prompt_context = context_variables

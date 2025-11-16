@@ -288,13 +288,13 @@ class McpAgent(ABC, ToolAgent):
                 "{{serverInstructions}}", server_instructions
             )
 
-        skills_placeholder_present = "{{agentSkills}}" in self.instruction
+        # Note: {{agentSkills}} template is now resolved via late-binding in prompt_templates.py
+        # This allows skills to be loaded from the client-provided workspace in ACP mode.
+        # The early-binding path (non-ACP mode) is handled in fastagent.py's _apply_instruction_context
 
-        if skills_placeholder_present:
-            agent_skills = format_skills_for_prompt(self._skill_manifests)
-            self.instruction = self.instruction.replace("{{agentSkills}}", agent_skills)
-            self._agent_skills_warning_shown = True
-        elif self._skill_manifests and not self._agent_skills_warning_shown:
+        # Still show warning if skills are configured but template is missing
+        skills_placeholder_present = "{{agentSkills}}" in self.instruction
+        if not skills_placeholder_present and self._skill_manifests and not self._agent_skills_warning_shown:
             warning_message = (
                 "Agent skills are configured but the system prompt does not include {{agentSkills}}. "
                 "Skill descriptions will not be added to the system prompt."

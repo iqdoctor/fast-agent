@@ -112,8 +112,9 @@ def _apply_templates(text: str) -> str:
         {{currentDate}} - Current date in format "24 July 2025"
         {{url:https://...}} - Content fetched from the specified URL
 
-    Note: File templates ({{file:...}} and {{file_silent:...}}) are resolved later
-    during runtime to ensure they're relative to the workspaceRoot.
+    Note: File templates ({{file:...}} and {{file_silent:...}}) and agent skills
+    ({{agentSkills}}) are resolved later during runtime to ensure they're relative
+    to the workspaceRoot.
 
     Args:
         text: The text to process

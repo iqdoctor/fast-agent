@@ -115,3 +115,46 @@ def test_file_silent_rejects_absolute_paths(tmp_path):
 
     with pytest.raises(ValueError, match="File template paths must be relative"):
         apply_template_variables(template, variables)
+
+
+def test_agent_skills_template_loads_from_workspace(tmp_path):
+    """Agent skills template should load skills from workspace."""
+    # Create a skill in the workspace
+    skills_dir = tmp_path / ".fast-agent" / "skills" / "test-skill"
+    skills_dir.mkdir(parents=True)
+    skill_file = skills_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: test-skill\ndescription: A test skill\n---\n\nSkill content",
+        encoding="utf-8",
+    )
+
+    template = "System prompt\n{{agentSkills}}\nEnd"
+    variables = {"workspaceRoot": str(tmp_path)}
+
+    result = apply_template_variables(template, variables)
+
+    # Should contain the skill name and description
+    assert "test-skill" in result
+    assert "A test skill" in result
+
+
+def test_agent_skills_template_returns_empty_when_no_skills(tmp_path):
+    """Agent skills template should return empty string when no skills directory exists."""
+    template = "Start {{agentSkills}} End"
+    variables = {"workspaceRoot": str(tmp_path)}
+
+    result = apply_template_variables(template, variables)
+
+    # Should remove the template and return just the surrounding text
+    assert result == "Start  End"
+
+
+def test_agent_skills_template_returns_empty_without_workspace():
+    """Agent skills template should return empty string when no workspaceRoot is provided."""
+    template = "Start {{agentSkills}} End"
+    variables = {}
+
+    result = apply_template_variables(template, variables)
+
+    # Should preserve the template when no workspace is available
+    assert result == "Start {{agentSkills}} End"

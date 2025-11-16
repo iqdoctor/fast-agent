@@ -10,6 +10,38 @@ from pathlib import Path
 from typing import Mapping, MutableMapping
 
 
+def _resolve_agent_skills(workspace_root: str | None) -> str:
+    """
+    Load and format agent skills from the workspace directory.
+
+    Args:
+        workspace_root: The workspace root directory to search for skills
+
+    Returns:
+        Formatted skills content for inclusion in the system prompt
+    """
+    if not workspace_root:
+        return ""
+
+    try:
+        # Import here to avoid circular dependencies
+        from fast_agent.skills.registry import SkillRegistry, format_skills_for_prompt
+
+        # Create a registry pointed at the workspace root
+        registry = SkillRegistry(base_dir=Path(workspace_root), override_directory=None)
+
+        # Load skills from the workspace
+        manifests = registry.load_manifests()
+
+        # Format for prompt inclusion
+        return format_skills_for_prompt(manifests)
+
+    except Exception:
+        # If skills loading fails for any reason, return empty string
+        # This matches the behavior of {{file_silent:...}} templates
+        return ""
+
+
 def apply_template_variables(
     template: str | None, variables: Mapping[str, str | None] | None
 ) -> str | None:
@@ -24,6 +56,7 @@ def apply_template_variables(
     - {{variable}} - Simple variable replacement
     - {{file:relative/path}} - Reads file contents (relative to workspaceRoot, errors if missing)
     - {{file_silent:relative/path}} - Reads file contents (relative to workspaceRoot, empty if missing)
+    - {{agentSkills}} - Loads and formats agent skills from workspaceRoot (empty if missing)
     """
     if not template or not variables:
         return template
@@ -81,6 +114,11 @@ def apply_template_variables(
             return ""
 
     resolved = file_silent_pattern.sub(replace_file_silent, resolved)
+
+    # Apply {{agentSkills}} template (load from workspace)
+    if "{{agentSkills}}" in resolved:
+        skills_content = _resolve_agent_skills(workspace_root)
+        resolved = resolved.replace("{{agentSkills}}", skills_content)
 
     # Apply simple variable substitutions
     for key, value in variables.items():

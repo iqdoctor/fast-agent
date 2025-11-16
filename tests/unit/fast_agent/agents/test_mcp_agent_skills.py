@@ -40,7 +40,9 @@ async def test_mcp_agent_exposes_skill_tools(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_agent_skills_template_substitution(tmp_path: Path) -> None:
-    skills_root = tmp_path / "skills"
+    """Test that agent skills template is resolved via late-binding template system."""
+    # Create skills in the standard location that late-binding will look for
+    skills_root = tmp_path / ".fast-agent" / "skills"
     create_skill(skills_root, "beta", description="Beta desc", body="Beta body")
 
     manifests = SkillRegistry.load_directory(skills_root)
@@ -57,12 +59,23 @@ async def test_agent_skills_template_substitution(tmp_path: Path) -> None:
     agent = McpAgent(config=config, context=context)
     await agent._apply_instruction_templates()
 
-    assert "{{agentSkills}}" not in agent.instruction
-    assert '<agent-skill name="beta"' in agent.instruction
-    assert 'path="beta/SKILL.md"' in agent.instruction
-    assert "Beta desc" in agent.instruction
-    assert "<instructions>" not in agent.instruction
-    assert "Beta body" not in agent.instruction
+    # After _apply_instruction_templates(), {{agentSkills}} should be preserved
+    # It will be resolved later via the template system (early or late binding)
+    assert "{{agentSkills}}" in agent.instruction
+
+    # Now simulate the early-binding path (non-ACP mode) by applying template variables
+    from fast_agent.core.prompt_templates import apply_template_variables
+
+    context_vars = {"workspaceRoot": str(tmp_path)}
+    resolved_instruction = apply_template_variables(agent.instruction, context_vars)
+
+    # After template resolution, the placeholder should be replaced
+    assert "{{agentSkills}}" not in resolved_instruction
+    assert '<agent-skill name="beta"' in resolved_instruction
+    assert 'path="beta/SKILL.md"' in resolved_instruction
+    assert "Beta desc" in resolved_instruction
+    assert "<instructions>" not in resolved_instruction
+    assert "Beta body" not in resolved_instruction
 
 
 @pytest.mark.asyncio
