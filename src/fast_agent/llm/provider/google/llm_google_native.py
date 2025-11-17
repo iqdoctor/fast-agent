@@ -53,6 +53,20 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         # Initialize the converter
         self._converter = GoogleConverter()
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[types.Content]:
+        """
+        Convert PromptMessageExtended objects to Google Content format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of Google Content objects
+        """
+        return self._converter.convert_to_google_content(messages)
+
     def _initialize_google_client(self) -> genai.Client:
         """
         Initializes the google.genai client.
@@ -335,15 +349,11 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         request_params = self.get_request_params(request_params=request_params)
         responses: List[ContentBlock] = []
 
-        # Build conversation history from stored provider-specific messages
-        # and the provided message for this turn (no implicit conversion here).
-        # We store provider-native Content objects in history.
-        # Start with prompts + (optionally) accumulated conversation messages
-        base_history: List[types.Content] = self.history.get(
-            include_completion_history=request_params.use_history
-        )
-        # Make a working copy and add the provided turn message(s) if present
-        conversation_history: List[types.Content] = list(base_history)
+        # Generate messages fresh from _message_history if use_history is enabled
+        conversation_history: List[types.Content] = []
+        if request_params.use_history:
+            conversation_history = list(self._convert_to_provider_format(self._message_history))
+        # Add the provided turn message(s) if present
         if message:
             conversation_history.extend(message)
 
@@ -473,13 +483,8 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         else:
             stop_reason = self._map_finish_reason(getattr(candidate, "finish_reason", None))
 
-        # 6. Persist conversation state to provider-native history (exclude prompt messages)
-        if request_params.use_history:
-            # History store separates prompt vs conversation messages; keep prompts as-is
-            prompt_messages = self.history.get(include_completion_history=False)
-            # messages after prompts are the true conversation history
-            new_messages = conversation_history[len(prompt_messages) :]
-            self.history.set(new_messages, is_prompt=False)
+        # Update diagnostic snapshot (provider history is now write-only for debugging)
+        self.history.set(conversation_history)
 
         self._log_chat_finished(model=request_params.model)  # Use model from request_params
         return Prompt.assistant(*responses, stop_reason=stop_reason, tool_calls=tool_calls)
@@ -508,16 +513,10 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
             multipart_messages[:-1] if last_message.role == "user" else multipart_messages
         )
 
+        # Convert prior messages to google.genai Content (only needed for stateless mode)
+        converted_prior: List[types.Content] = []
         if messages_to_add:
-            # Convert prior messages to google.genai Content
             converted_prior = self._converter.convert_to_google_content(messages_to_add)
-            # Only persist prior context when history is enabled; otherwise inline later
-            if request_params.use_history:
-                self.history.extend(converted_prior, is_prompt=is_template)
-            else:
-                # Prepend prior context directly to the turn message list
-                # This keeps the single-turn chain intact without relying on provider memory
-                pass
 
         if last_message.role == "assistant":
             # No generation required; the provided assistant message is the output
@@ -558,9 +557,8 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
             turn_messages.extend(user_contents)
 
         # If not using provider history, include prior messages inline for this turn
-        if messages_to_add and not request_params.use_history:
-            prior_contents = self._converter.convert_to_google_content(messages_to_add)
-            turn_messages = prior_contents + turn_messages
+        if not request_params.use_history and converted_prior:
+            turn_messages = converted_prior + turn_messages
 
         # If we somehow have no provider-native parts, ensure we send an empty user content
         if not turn_messages:

@@ -77,6 +77,24 @@ class OpenAILLM(FastAgentLLM[ChatCompletionMessageParam, ChatCompletionMessage])
                 f"'{self._reasoning_effort}' reasoning effort"
             )
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[ChatCompletionMessageParam]:
+        """
+        Convert PromptMessageExtended objects to OpenAI ChatCompletionMessageParam format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of OpenAI ChatCompletionMessageParam objects
+        """
+        converted: List[ChatCompletionMessageParam] = []
+        for msg in messages:
+            # convert_to_openai now returns a list of messages
+            converted.extend(OpenAIConverter.convert_to_openai(msg))
+        return converted
+
     def _initialize_default_params(self, kwargs: dict) -> RequestParams:
         """Initialize OpenAI-specific default parameters"""
         # Get base defaults from parent (includes ModelDatabase lookup)
@@ -698,7 +716,9 @@ class OpenAILLM(FastAgentLLM[ChatCompletionMessageParam, ChatCompletionMessage])
         if system_prompt:
             messages.append(ChatCompletionSystemMessageParam(role="system", content=system_prompt))
 
-        messages.extend(self.history.get(include_completion_history=request_params.use_history))
+        # Generate messages fresh from _message_history if use_history is enabled
+        if request_params.use_history:
+            messages.extend(self._convert_to_provider_format(self._message_history))
         if message is not None:
             messages.extend(message)
 
@@ -821,17 +841,8 @@ class OpenAILLM(FastAgentLLM[ChatCompletionMessageParam, ChatCompletionMessage])
             stop_reason = LlmStopReason.SAFETY
             self.logger.debug(" Stopping because finish_reason is 'content_filter'")
 
-        if request_params.use_history:
-            # Get current prompt messages
-            prompt_messages = self.history.get(include_completion_history=False)
-
-            # Calculate new conversation messages (excluding prompts)
-            new_messages = messages[len(prompt_messages) :]
-
-            if system_prompt:
-                new_messages = new_messages[1:]
-
-            self.history.set(new_messages)
+        # Update diagnostic snapshot (provider history is now write-only for debugging)
+        self.history.set(messages)
 
         self._log_chat_finished(model=self.default_request_params.model)
 
@@ -923,11 +934,10 @@ class OpenAILLM(FastAgentLLM[ChatCompletionMessageParam, ChatCompletionMessage])
 
         # History-aware vs stateless turn construction
         if req_params.use_history:
-            # Persist prior context to provider memory; send only the last message for this turn
-            self.history.extend(converted_prior, is_prompt=is_template)
+            # History is managed in _message_history; send only the last message for this turn
             turn_messages = converted_last
         else:
-            # Do NOT persist; inline the full turn context to the provider call
+            # Stateless mode: inline the full turn context without storing
             turn_messages = converted_prior + converted_last
 
         return await self._openai_completion(turn_messages, req_params, tools)

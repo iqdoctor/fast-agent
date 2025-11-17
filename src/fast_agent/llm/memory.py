@@ -6,7 +6,17 @@ MessageParamT = TypeVar("MessageParamT")
 
 class Memory(Protocol, Generic[MessageParamT]):
     """
-    Simple memory management for storing past interactions in-memory.
+    Provider message history - now DIAGNOSTIC ONLY.
+
+    IMPORTANT: This class is no longer the source of truth for conversation history.
+    The authoritative history is now stored in Agent._message_history (List[PromptMessageExtended]).
+
+    Provider history (Memory) is maintained only for diagnostic and debugging purposes.
+    - set() is called after each API call to snapshot what was sent
+    - get() should NEVER be called for constructing API requests
+
+    Messages are generated fresh from _message_history on every API call using
+    the _convert_to_provider_format() method.
     """
 
     # TODO: saqadri - add checkpointing and other advanced memory capabilities
@@ -84,7 +94,12 @@ class SimpleMemory(Memory, Generic[MessageParamT]):
 
     def get(self, include_completion_history: bool = True) -> List[MessageParamT]:
         """
-        Get all messages in memory.
+        Get all messages in memory - DIAGNOSTIC USE ONLY.
+
+        WARNING: This method returns a diagnostic snapshot only.
+        Do NOT use this for constructing API requests.
+        Messages should be generated fresh from _message_history using
+        _convert_to_provider_format() instead.
 
         Args:
             include_history: If True, include regular history messages
@@ -93,6 +108,9 @@ class SimpleMemory(Memory, Generic[MessageParamT]):
         Returns:
             Combined list of prompt messages and optionally history messages
         """
+        # Note: We don't warn here because internal provider code may still
+        # use this for diagnostic purposes (cache control, etc.)
+        # External usage should be avoided.
         if include_completion_history:
             return self.prompt_messages + self.history
         else:

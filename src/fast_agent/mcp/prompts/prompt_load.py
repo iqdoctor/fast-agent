@@ -156,3 +156,38 @@ def load_prompt_as_get_prompt_result(file: Path):
 
     # Convert to GetPromptResult (loses extended fields)
     return to_get_prompt_result(messages)
+
+
+def load_history_into_agent(agent, file_path: Path) -> None:
+    """
+    Load conversation history directly into agent without triggering LLM call.
+
+    This function restores the agent's message history from a saved file.
+    It does NOT trigger any LLM API calls - the history is simply loaded
+    into the agent's internal state.
+
+    Args:
+        agent: FastAgentLLM instance to restore history into
+        file_path: Path to saved history file
+
+    Example:
+        >>> from pathlib import Path
+        >>> from fast_agent.mcp.prompts.prompt_load import load_history_into_agent
+        >>>
+        >>> # Load history without triggering LLM call
+        >>> load_history_into_agent(agent, Path("conversation.json"))
+        >>>
+        >>> # History is now restored and will be included in next API call
+        >>> response = await agent.generate([user_message])
+    """
+    # Load messages from file
+    messages = load_prompt(file_path)
+
+    # Direct restoration - no LLM call
+    # Clear existing history including templates
+    agent.clear(clear_prompts=True)
+
+    # Restore message history directly
+    agent._message_history = messages
+
+    # Note: Provider diagnostic history will be updated on next API call

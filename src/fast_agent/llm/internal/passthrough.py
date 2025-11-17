@@ -41,6 +41,15 @@ class PassthroughLLM(FastAgentLLM):
     async def initialize(self) -> None:
         pass
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[PromptMessageExtended]:
+        """
+        PassthroughLLM doesn't need provider-specific conversion.
+        Return messages as-is since this is diagnostic only.
+        """
+        return messages
+
     def _parse_tool_command(self, command: str) -> tuple[str, Optional[dict]]:
         """
         Parse a tool command string into tool name and arguments.

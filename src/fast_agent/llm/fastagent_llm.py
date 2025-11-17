@@ -254,6 +254,46 @@ class FastAgentLLM(ContextDependent, FastAgentLLMProtocol, Generic[MessageParamT
         return assistant_response
 
     @abstractmethod
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[MessageParamT]:
+        """
+        Convert PromptMessageExtended objects to provider-specific message format.
+
+        This method must be implemented by each provider to handle their specific
+        message format requirements (e.g., Anthropic MessageParam, OpenAI ChatCompletionMessageParam).
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of provider-specific message objects
+        """
+
+    def _convert_to_provider_format(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[MessageParamT]:
+        """
+        Convert message history to provider-specific format.
+
+        This method is called fresh on EVERY API call - no caching.
+        It always includes template messages first, then conversation history.
+
+        Args:
+            messages: The conversation history messages to convert
+
+        Returns:
+            List of provider-specific messages including templates + conversation
+        """
+        # Include templates + conversation history
+        if self._template_messages:
+            all_messages = self._template_messages + messages
+        else:
+            all_messages = messages
+
+        return self._convert_extended_messages_to_provider(all_messages)
+
+    @abstractmethod
     async def _apply_prompt_provider_specific(
         self,
         multipart_messages: List["PromptMessageExtended"],

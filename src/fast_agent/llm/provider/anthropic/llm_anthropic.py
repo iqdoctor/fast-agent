@@ -70,6 +70,42 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
         # Initialize logger - keep it simple without name reference
         super().__init__(*args, provider=Provider.ANTHROPIC, **kwargs)
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[MessageParam]:
+        """
+        Convert PromptMessageExtended objects to Anthropic MessageParam format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of Anthropic MessageParam objects
+        """
+        cache_mode = self._get_cache_mode()
+        converted = []
+
+        for msg in messages:
+            anthropic_msg = AnthropicConverter.convert_to_anthropic(msg)
+
+            # Apply caching to template messages if cache_mode is "prompt" or "auto"
+            # Template messages are identified by being in _template_messages
+            is_template = msg in self._template_messages
+            if is_template and cache_mode in ["prompt", "auto"] and anthropic_msg.get("content"):
+                content_list = anthropic_msg["content"]
+                if isinstance(content_list, list) and content_list:
+                    # Apply cache control to the last content block
+                    last_block = content_list[-1]
+                    if isinstance(last_block, dict):
+                        last_block["cache_control"] = {"type": "ephemeral"}
+                        logger.debug(
+                            f"Applied cache_control to template message with role {anthropic_msg.get('role')}"
+                        )
+
+            converted.append(anthropic_msg)
+
+        return converted
+
     def _initialize_default_params(self, kwargs: dict) -> RequestParams:
         """Initialize Anthropic-specific default parameters"""
         # Get base defaults from parent (includes ModelDatabase lookup)
@@ -482,8 +518,9 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
                 "The configured Anthropic API key was rejected.\nPlease check that your API key is valid and not expired.",
             ) from e
 
-        # Always include prompt messages, but only include conversation history if enabled
-        messages.extend(self.history.get(include_completion_history=params.use_history))
+        # Generate messages fresh from _message_history if use_history is enabled
+        if params.use_history:
+            messages.extend(self._convert_to_provider_format(self._message_history))
         messages.append(message_param)  # message_param is the current user turn
 
         # Get cache mode configuration
@@ -607,13 +644,8 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
                 else:
                     tool_calls = self._build_tool_calls_dict(tool_uses)
 
-        # Only save the new conversation messages to history if use_history is true
-        # Keep the prompt messages separate
-        if params.use_history:
-            # Get current prompt messages
-            prompt_messages = self.history.get(include_completion_history=False)
-            new_messages = messages[len(prompt_messages) :]
-            self.history.set(new_messages)
+        # Update diagnostic snapshot (provider history is now write-only for debugging)
+        self.history.set(messages)
 
         self._log_chat_finished(model=model)
 
@@ -662,9 +694,8 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
 
         # Persist prior only when history is enabled; otherwise inline for this call
         pre_messages: List[MessageParam] | None = None
-        if params.use_history:
-            self.history.extend(converted, is_prompt=is_template)
-        else:
+        if not params.use_history:
+            # Stateless mode: pass messages inline without storing
             pre_messages = converted
 
         if last_message.role == "user":
