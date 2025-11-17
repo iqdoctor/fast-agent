@@ -246,12 +246,52 @@ class FastAgentLLM(ContextDependent, FastAgentLLMProtocol, Generic[MessageParamT
         self.usage_accumulator.count_tools(len(assistant_response.tool_calls or {}))
 
         # add generic error and termination reason handling/rollback
-        # Only append if it's not already the last message in history
+        # Only append if use_history is enabled and it's not already the last message in history
         # (this can happen when loading a saved history that ends with an assistant message)
-        if not self._message_history or self._message_history[-1] is not assistant_response:
-            self._message_history.append(assistant_response)
+        if final_request_params.use_history:
+            if not self._message_history or self._message_history[-1] is not assistant_response:
+                self._message_history.append(assistant_response)
 
         return assistant_response
+
+    @abstractmethod
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[MessageParamT]:
+        """
+        Convert PromptMessageExtended objects to provider-specific message format.
+
+        This method must be implemented by each provider to convert from the
+        unified PromptMessageExtended format to their specific API format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of provider-specific message objects
+        """
+
+    def _convert_to_provider_format(self, messages: List[PromptMessageExtended]) -> List[MessageParamT]:
+        """
+        Generate provider-specific messages from _message_history.
+        Called fresh on EVERY API call - no caching.
+
+        Always includes template messages first, followed by conversation history.
+
+        Args:
+            messages: List of PromptMessageExtended objects (typically _message_history)
+
+        Returns:
+            List of provider-specific message objects ready for API call
+        """
+        # Include templates + conversation history
+        # Templates are always included regardless of use_history setting
+        if self._template_messages:
+            all_messages = self._template_messages + messages
+        else:
+            all_messages = messages
+
+        return self._convert_extended_messages_to_provider(all_messages)
 
     @abstractmethod
     async def _apply_prompt_provider_specific(
@@ -327,7 +367,8 @@ class FastAgentLLM(ContextDependent, FastAgentLLMProtocol, Generic[MessageParamT
             ]
             assistant_response.channels = channels
 
-        self._message_history.append(assistant_response)
+        if final_request_params.use_history:
+            self._message_history.append(assistant_response)
         return result, assistant_response
 
     @staticmethod

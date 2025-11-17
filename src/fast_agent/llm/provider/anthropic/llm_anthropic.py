@@ -81,6 +81,24 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
 
         return base_params
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[MessageParam]:
+        """
+        Convert PromptMessageExtended objects to Anthropic MessageParam format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of Anthropic MessageParam objects
+        """
+        converted: List[MessageParam] = []
+        for msg in messages:
+            anthropic_msg = AnthropicConverter.convert_to_anthropic(msg)
+            converted.append(anthropic_msg)
+        return converted
+
     def _base_url(self) -> str | None:
         assert self.context.config
         return self.context.config.anthropic.base_url if self.context.config.anthropic else None
@@ -482,8 +500,9 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
                 "The configured Anthropic API key was rejected.\nPlease check that your API key is valid and not expired.",
             ) from e
 
-        # Always include prompt messages, but only include conversation history if enabled
-        messages.extend(self.history.get(include_completion_history=params.use_history))
+        # Generate fresh from _message_history if use_history is enabled
+        if params.use_history:
+            messages.extend(self._convert_to_provider_format(self._message_history))
         messages.append(message_param)  # message_param is the current user turn
 
         # Get cache mode configuration
@@ -607,13 +626,8 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
                 else:
                     tool_calls = self._build_tool_calls_dict(tool_uses)
 
-        # Only save the new conversation messages to history if use_history is true
-        # Keep the prompt messages separate
-        if params.use_history:
-            # Get current prompt messages
-            prompt_messages = self.history.get(include_completion_history=False)
-            new_messages = messages[len(prompt_messages) :]
-            self.history.set(new_messages)
+        # Update diagnostic snapshot (never read)
+        self.history.set(messages)
 
         self._log_chat_finished(model=model)
 
@@ -660,11 +674,11 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
 
             converted.append(anthropic_msg)
 
-        # Persist prior only when history is enabled; otherwise inline for this call
+        # Conversion happens in _convert_to_provider_format
+        # Provider history is diagnostic only, not used for API calls
         pre_messages: List[MessageParam] | None = None
-        if params.use_history:
-            self.history.extend(converted, is_prompt=is_template)
-        else:
+        if not params.use_history:
+            # Stateless mode: pass messages directly without storing
             pre_messages = converted
 
         if last_message.role == "user":
@@ -699,7 +713,8 @@ class AnthropicLLM(FastAgentLLM[MessageParam, Message]):
             anthropic_msg = AnthropicConverter.convert_to_anthropic(msg)
             converted.append(anthropic_msg)
 
-        self.history.extend(converted, is_prompt=False)
+        # Conversion happens in _convert_to_provider_format
+        # No need to extend provider history here
 
         if last_message.role == "user":
             logger.debug("Last message in prompt is from user, generating structured response")

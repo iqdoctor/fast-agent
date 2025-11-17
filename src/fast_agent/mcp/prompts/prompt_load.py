@@ -156,3 +156,20 @@ def load_prompt_as_get_prompt_result(file: Path):
 
     # Convert to GetPromptResult (loses extended fields)
     return to_get_prompt_result(messages)
+
+
+def load_history_into_agent(agent, file_path: Path) -> None:
+    """
+    Load conversation history directly into agent without triggering LLM call.
+
+    Args:
+        agent: Agent to restore history into (FastAgentLLM instance)
+        file_path: Path to saved history file
+    """
+    messages = load_prompt(file_path)
+
+    # Direct restoration - no LLM call
+    agent.clear(clear_prompts=True)
+    agent._message_history = messages
+
+    # Note: Provider diagnostic history will be updated on next API call

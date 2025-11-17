@@ -38,6 +38,20 @@ class PassthroughLLM(FastAgentLLM):
         self._fixed_response: str | None = None
         self._correlation_id: int = 0
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[PromptMessageExtended]:
+        """
+        Passthrough implementation - returns messages as-is.
+
+        Args:
+            messages: List of PromptMessageExtended objects
+
+        Returns:
+            Same list of messages (no conversion needed)
+        """
+        return messages
+
     async def initialize(self) -> None:
         pass
 

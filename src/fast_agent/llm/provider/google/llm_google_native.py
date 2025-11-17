@@ -53,6 +53,24 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         # Initialize the converter
         self._converter = GoogleConverter()
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[types.Content]:
+        """
+        Convert PromptMessageExtended objects to Google Content format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of Google Content objects
+        """
+        converted: List[types.Content] = []
+        for msg in messages:
+            google_content = self._converter.convert_to_google(msg)
+            converted.append(google_content)
+        return converted
+
     def _initialize_google_client(self) -> genai.Client:
         """
         Initializes the google.genai client.
@@ -335,13 +353,11 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         request_params = self.get_request_params(request_params=request_params)
         responses: List[ContentBlock] = []
 
-        # Build conversation history from stored provider-specific messages
-        # and the provided message for this turn (no implicit conversion here).
-        # We store provider-native Content objects in history.
-        # Start with prompts + (optionally) accumulated conversation messages
-        base_history: List[types.Content] = self.history.get(
-            include_completion_history=request_params.use_history
-        )
+        # Generate fresh from _message_history if use_history is enabled
+        if request_params.use_history:
+            base_history: List[types.Content] = self._convert_to_provider_format(self._message_history)
+        else:
+            base_history: List[types.Content] = []
         # Make a working copy and add the provided turn message(s) if present
         conversation_history: List[types.Content] = list(base_history)
         if message:
@@ -473,13 +489,8 @@ class GoogleNativeLLM(FastAgentLLM[types.Content, types.Content]):
         else:
             stop_reason = self._map_finish_reason(getattr(candidate, "finish_reason", None))
 
-        # 6. Persist conversation state to provider-native history (exclude prompt messages)
-        if request_params.use_history:
-            # History store separates prompt vs conversation messages; keep prompts as-is
-            prompt_messages = self.history.get(include_completion_history=False)
-            # messages after prompts are the true conversation history
-            new_messages = conversation_history[len(prompt_messages) :]
-            self.history.set(new_messages, is_prompt=False)
+        # Update diagnostic snapshot (never read)
+        self.history.set(conversation_history)
 
         self._log_chat_finished(model=request_params.model)  # Use model from request_params
         return Prompt.assistant(*responses, stop_reason=stop_reason, tool_calls=tool_calls)

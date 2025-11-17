@@ -14,6 +14,12 @@ class StubLLM(FastAgentLLM):
     def __init__(self, *args, **kwargs):
         super().__init__(provider=Provider.FAST_AGENT, *args, **kwargs)
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[PromptMessageExtended]:
+        """Stub implementation - returns messages as-is"""
+        return messages
+
     async def _apply_prompt_provider_specific(
         self,
         multipart_messages: List["PromptMessageExtended"],

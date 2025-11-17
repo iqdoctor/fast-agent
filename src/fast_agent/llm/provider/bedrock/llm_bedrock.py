@@ -246,6 +246,20 @@ class BedrockLLM(FastAgentLLM[BedrockMessageParam, BedrockMessage]):
 
         return base_params
 
+    def _convert_extended_messages_to_provider(
+        self, messages: List[PromptMessageExtended]
+    ) -> List[BedrockMessageParam]:
+        """
+        Convert PromptMessageExtended objects to Bedrock message format.
+
+        Args:
+            messages: List of PromptMessageExtended objects to convert
+
+        Returns:
+            List of Bedrock message dictionaries
+        """
+        return self._convert_messages_to_bedrock(messages)
+
     @property
     def model(self) -> str:
         """Get the model name, guaranteed to be set."""
@@ -1216,9 +1230,9 @@ class BedrockLLM(FastAgentLLM[BedrockMessageParam, BedrockMessage]):
                     f"Error accessing Bedrock: {error_msg}",
                 ) from e
 
-        # Always include prompt messages, but only include conversation history
-        # if use_history is True
-        messages.extend(self.history.get(include_completion_history=params.use_history))
+        # Generate fresh from _message_history if use_history is enabled
+        if params.use_history:
+            messages.extend(self._convert_to_provider_format(self._message_history))
         messages.append(message_param)
 
         # Get available tools (no resolver gating; fallback logic will decide wiring)
@@ -1820,20 +1834,8 @@ class BedrockLLM(FastAgentLLM[BedrockMessageParam, BedrockMessage]):
         # Map stop reason to LlmStopReason
         mapped_stop_reason = self._map_bedrock_stop_reason(stop_reason)
 
-        # Update history
-        if params.use_history:
-            # Get current prompt messages
-            prompt_messages = self.history.get(include_completion_history=False)
-
-            # Calculate new conversation messages (excluding prompts)
-            new_messages = messages[len(prompt_messages) :]
-
-            # Remove system prompt from new messages if it was added
-            if (self.instruction or params.systemPrompt) and new_messages:
-                # System prompt is not added to messages list in Bedrock, so no need to remove it
-                pass
-
-            self.history.set(new_messages)
+        # Update diagnostic snapshot (never read)
+        self.history.set(messages)
 
         self._log_chat_finished(model=model)
 

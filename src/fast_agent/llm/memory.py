@@ -7,6 +7,13 @@ MessageParamT = TypeVar("MessageParamT")
 class Memory(Protocol, Generic[MessageParamT]):
     """
     Simple memory management for storing past interactions in-memory.
+
+    IMPORTANT: This class is now used for diagnostic purposes only.
+    The single source of truth for conversation history is Agent._message_history.
+    Provider-specific history is generated fresh from _message_history on each API call.
+
+    The get() method returns a diagnostic snapshot and should not be used for API calls.
+    Use Agent._convert_to_provider_format() to convert _message_history to provider format.
     """
 
     # TODO: saqadri - add checkpointing and other advanced memory capabilities
@@ -19,7 +26,14 @@ class Memory(Protocol, Generic[MessageParamT]):
 
     def append(self, message: MessageParamT, is_prompt: bool = False) -> None: ...
 
-    def get(self, include_completion_history: bool = True) -> List[MessageParamT]: ...
+    def get(self, include_completion_history: bool = True) -> List[MessageParamT]:
+        """
+        Get diagnostic snapshot of provider-specific messages.
+
+        WARNING: This is for diagnostic purposes only. Do not use for API calls.
+        Use Agent._convert_to_provider_format() to generate fresh messages from _message_history.
+        """
+        ...
 
     def clear(self, clear_prompts: bool = False) -> None: ...
 
