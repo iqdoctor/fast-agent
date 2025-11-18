@@ -1004,8 +1004,14 @@ class AgentACPServer(ACPAgent):
         # Startup messages are handled by fastagent.py to respect quiet mode and use correct stream
 
         try:
-            # Get stdio streams
-            reader, writer = await stdio_streams()
+            # Get stdio streams with increased buffer limit
+            # Default asyncio.StreamReader limit is 64KB, which is insufficient for:
+            # - Large terminal output (e.g., verbose build logs, test results)
+            # - Large file contents in responses
+            # - Extensive LLM responses with code blocks
+            # Set to 10MB to handle realistic large messages while preventing unbounded memory
+            STREAM_BUFFER_LIMIT = 10 * 1024 * 1024  # 10MB
+            reader, writer = await stdio_streams(limit=STREAM_BUFFER_LIMIT)
 
             # Create the ACP connection
             # Note: AgentSideConnection expects (writer, reader) order
