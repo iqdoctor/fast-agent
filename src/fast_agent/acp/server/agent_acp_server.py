@@ -187,6 +187,9 @@ class AgentACPServer(ACPAgent):
         # Track sessions with active prompts to prevent overlapping requests (per ACP protocol)
         self._active_prompts: set[str] = set()
 
+        # Track active prompt tasks for cancellation support
+        self._active_prompt_tasks: dict[str, asyncio.Task] = {}
+
         # Track current agent per session for ACP mode support
         self._session_current_agent: dict[str, str] = {}
 
@@ -705,6 +708,38 @@ class AgentACPServer(ACPAgent):
 
         return SetSessionModeResponse()
 
+    async def cancel(self, session_id: str) -> None:
+        """
+        Handle session cancellation request.
+
+        Cancels any active prompt for the given session.
+
+        Args:
+            session_id: The session to cancel
+        """
+        logger.info(
+            "ACP cancel request",
+            name="acp_cancel",
+            session_id=session_id,
+        )
+
+        async with self._session_lock:
+            # Check if there's an active prompt for this session
+            task = self._active_prompt_tasks.get(session_id)
+            if task and not task.done():
+                task.cancel()
+                logger.info(
+                    "Cancelled active prompt task",
+                    name="acp_cancel_task",
+                    session_id=session_id,
+                )
+            else:
+                logger.info(
+                    "No active prompt to cancel",
+                    name="acp_cancel_no_task",
+                    session_id=session_id,
+                )
+
     def _select_primary_agent(self, instance: AgentInstance) -> str | None:
         """
         Pick the default agent to expose as the initial ACP mode.
@@ -900,9 +935,29 @@ class AgentACPServer(ACPAgent):
                         session_request_params = self._build_session_request_params(
                             agent, session_id
                         )
-                        result = await agent.generate(
-                            prompt_message, request_params=session_request_params
+
+                        # Create task for the generation so it can be cancelled
+                        generate_task = asyncio.create_task(
+                            agent.generate(prompt_message, request_params=session_request_params)
                         )
+                        self._active_prompt_tasks[session_id] = generate_task
+
+                        try:
+                            result = await generate_task
+                        except asyncio.CancelledError:
+                            # Generation was cancelled by cancel() method
+                            logger.info(
+                                "Generation cancelled",
+                                name="acp_generation_cancelled",
+                                session_id=session_id,
+                            )
+                            acp_stop_reason = "cancelled"
+                            # Still need to return from this section
+                            raise
+                        finally:
+                            # Clean up task reference
+                            self._active_prompt_tasks.pop(session_id, None)
+
                         response_text = result.last_text() or "No content generated"
 
                         # Map the LLM stop reason to ACP stop reason
@@ -995,6 +1050,14 @@ class AgentACPServer(ACPAgent):
 
                 else:
                     logger.error("No primary agent available")
+            except asyncio.CancelledError:
+                # Handle cancellation gracefully - return cancelled stop reason
+                logger.info(
+                    "Prompt cancelled",
+                    name="acp_prompt_cancelled",
+                    session_id=session_id,
+                )
+                return PromptResponse(stopReason="cancelled")
             except Exception as e:
                 logger.error(
                     f"Error processing prompt: {e}",
@@ -1143,6 +1206,12 @@ class AgentACPServer(ACPAgent):
 
             # Clean up session current agent mapping
             self._session_current_agent.clear()
+
+            # Cancel any remaining active tasks
+            for session_id, task in list(self._active_prompt_tasks.items()):
+                if not task.done():
+                    task.cancel()
+            self._active_prompt_tasks.clear()
 
             # Clear stored prompt contexts
             self._session_prompt_context.clear()

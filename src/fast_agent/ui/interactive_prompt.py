@@ -14,6 +14,7 @@ Usage:
     )
 """
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Union, cast
 
@@ -36,6 +37,7 @@ from fast_agent.ui.enhanced_prompt import (
     handle_special_commands,
     show_mcp_status,
 )
+from fast_agent.ui.keyboard_monitor import run_with_cancel_support
 from fast_agent.ui.history_display import display_history_overview
 from fast_agent.ui.progress_display import progress_display
 from fast_agent.ui.usage_display import collect_agents_from_provider, display_usage_report
@@ -330,8 +332,17 @@ class InteractivePrompt:
                 if user_input == "":
                     continue
 
-            # Send the message to the agent
-            result = await send_func(user_input, agent)
+            # Send the message to the agent with cancellation support
+            try:
+                result = await run_with_cancel_support(
+                    send_func(user_input, agent),
+                    session_id=agent,
+                    show_hint=True
+                )
+            except asyncio.CancelledError:
+                # User cancelled the generation, continue the loop
+                rich_print("[yellow]Generation cancelled by user[/yellow]")
+                continue
 
         return result
 
